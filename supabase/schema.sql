@@ -207,3 +207,93 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 GRANT EXECUTE ON FUNCTION get_public_organization_by_slug(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION get_busy_slots_for_org(UUID, TIMESTAMPTZ, TIMESTAMPTZ) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION create_public_booking(UUID, UUID, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ, TIMESTAMPTZ, NUMERIC) TO anon, authenticated;
+
+-- Calendar feed token & klant-beheer RPC's
+ALTER TABLE organizations
+  ADD COLUMN IF NOT EXISTS calendar_token UUID NOT NULL DEFAULT gen_random_uuid() UNIQUE;
+
+CREATE OR REPLACE FUNCTION get_booking_for_manage(p_booking_id UUID)
+RETURNS TABLE (
+  id UUID,
+  organization_id UUID,
+  organization_name TEXT,
+  organization_slug TEXT,
+  service_name TEXT,
+  duration_min INT,
+  customer_name TEXT,
+  customer_email TEXT,
+  start_at TIMESTAMPTZ,
+  end_at TIMESTAMPTZ,
+  estimated_price_eur NUMERIC,
+  status booking_status
+) AS $$
+  SELECT
+    b.id,
+    b.organization_id,
+    o.name AS organization_name,
+    o.slug AS organization_slug,
+    s.name AS service_name,
+    s.duration_min,
+    b.customer_name,
+    b.customer_email,
+    b.start_at,
+    b.end_at,
+    b.estimated_price_eur,
+    b.status
+  FROM bookings b
+  JOIN organizations o ON o.id = b.organization_id
+  JOIN services s ON s.id = b.service_id
+  WHERE b.id = p_booking_id
+  LIMIT 1;
+$$ LANGUAGE sql SECURITY DEFINER STABLE;
+
+CREATE OR REPLACE FUNCTION cancel_public_booking(p_booking_id UUID)
+RETURNS BOOLEAN AS $$
+DECLARE
+  v_updated INT;
+BEGIN
+  UPDATE bookings
+  SET status = 'geannuleerd',
+      internal_notes = COALESCE(internal_notes || E'\n', '') || '[Geannuleerd door klant via beheerlink]'
+  WHERE id = p_booking_id
+    AND status IN ('nieuw', 'bevestigd')
+    AND start_at > NOW() + INTERVAL '24 hours';
+
+  GET DIAGNOSTICS v_updated = ROW_COUNT;
+  RETURN v_updated > 0;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER;
+
+CREATE OR REPLACE FUNCTION get_calendar_bookings_by_token(p_calendar_token UUID)
+RETURNS TABLE (
+  organization_name TEXT,
+  booking_id UUID,
+  service_name TEXT,
+  customer_name TEXT,
+  customer_email TEXT,
+  notes TEXT,
+  start_at TIMESTAMPTZ,
+  end_at TIMESTAMPTZ,
+  status booking_status
+) AS $$
+  SELECT
+    o.name AS organization_name,
+    b.id AS booking_id,
+    s.name AS service_name,
+    b.customer_name,
+    b.customer_email,
+    b.notes,
+    b.start_at,
+    b.end_at,
+    b.status
+  FROM organizations o
+  JOIN bookings b ON b.organization_id = o.id
+  JOIN services s ON s.id = b.service_id
+  WHERE o.calendar_token = p_calendar_token
+    AND b.status <> 'geannuleerd'
+  ORDER BY b.start_at ASC;
+$$ LANGUAGE sql SECURITY DEFINER STABLE;
+
+GRANT EXECUTE ON FUNCTION get_booking_for_manage(UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION cancel_public_booking(UUID) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION get_calendar_bookings_by_token(UUID) TO anon, authenticated;

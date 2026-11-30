@@ -168,3 +168,75 @@ export async function getAvailableSlotsForDate(
     (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime(),
   );
 }
+
+function getAmsterdamDateString(date: Date): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+
+  const year = parts.find((p) => p.type === "year")?.value ?? "2026";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  return `${year}-${month}-${day}`;
+}
+
+function addDaysToDateStr(dateStr: string, days: number): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(Date.UTC(y ?? 2026, (m ?? 1) - 1, (d ?? 1) + days));
+  const year = dt.getUTCFullYear();
+  const month = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(dt.getUTCDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/**
+ * Zoekt de eerstvolgende datum (binnen `maxDays` dagen) na `startDateStr`
+ * waarop minimaal één vrij tijdslot beschikbaar is.
+ */
+export async function findNextAvailableDate(
+  orgId: string,
+  startDateStr: string,
+  serviceDurationMin: number,
+  maxDays = 14,
+): Promise<string | null> {
+  for (let offset = 1; offset <= maxDays; offset++) {
+    const candidateDate = addDaysToDateStr(startDateStr, offset);
+    const slots = await getAvailableSlotsForDate(
+      orgId,
+      candidateDate,
+      serviceDurationMin,
+    );
+    if (slots.length > 0) {
+      return candidateDate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Controleert server-side of [startAtIso, startAtIso + serviceDurationMin]
+ * binnen de geconfigureerde availability_rules van de organisatie valt.
+ */
+export async function isSlotWithinAvailabilityRules(
+  orgId: string,
+  startAtIso: string,
+  serviceDurationMin: number,
+): Promise<boolean> {
+  const startDate = new Date(startAtIso);
+  if (Number.isNaN(startDate.getTime())) return false;
+
+  const dateStr = getAmsterdamDateString(startDate);
+  const availableSlots = await getAvailableSlotsForDate(
+    orgId,
+    dateStr,
+    serviceDurationMin,
+  );
+
+  const targetStartMs = startDate.getTime();
+  return availableSlots.some(
+    (slot) => new Date(slot.startAt).getTime() === targetStartMs,
+  );
+}

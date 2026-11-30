@@ -8,6 +8,7 @@ export type Organization = {
   contact_email: string;
   phone: string | null;
   city: string | null;
+  calendar_token: string;
   created_at: string;
 };
 
@@ -254,6 +255,41 @@ export type Database = {
           p_estimated_price_eur: number;
         };
         Returns: string;
+      };
+      get_booking_for_manage: {
+        Args: { p_booking_id: string };
+        Returns: Array<{
+          id: string;
+          organization_id: string;
+          organization_name: string;
+          organization_slug: string;
+          service_name: string;
+          duration_min: number;
+          customer_name: string;
+          customer_email: string;
+          start_at: string;
+          end_at: string;
+          estimated_price_eur: number;
+          status: BookingStatus;
+        }>;
+      };
+      cancel_public_booking: {
+        Args: { p_booking_id: string };
+        Returns: boolean;
+      };
+      get_calendar_bookings_by_token: {
+        Args: { p_calendar_token: string };
+        Returns: Array<{
+          organization_name: string;
+          booking_id: string;
+          service_name: string;
+          customer_name: string;
+          customer_email: string;
+          notes: string | null;
+          start_at: string;
+          end_at: string;
+          status: BookingStatus;
+        }>;
       };
     };
     Enums: {

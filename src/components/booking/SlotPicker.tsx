@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Calendar, Clock, Loader2 } from "lucide-react";
+import { ArrowRight, Calendar, Clock, Loader2 } from "lucide-react";
 import type { AvailableSlot } from "@/lib/availability";
 
 interface SlotPickerProps {
@@ -30,6 +30,9 @@ export function SlotPicker({
   onSelectSlot,
 }: SlotPickerProps) {
   const [slots, setSlots] = useState<AvailableSlot[]>([]);
+  const [nextAvailableDate, setNextAvailableDate] = useState<string | null>(
+    null,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const minDate = getTodayDateString();
@@ -37,17 +40,20 @@ export function SlotPicker({
   useEffect(() => {
     if (!serviceDurationMin || !selectedDate) {
       setSlots([]);
+      setNextAvailableDate(null);
       return;
     }
 
     const controller = new AbortController();
     setLoading(true);
     setError(null);
+    setNextAvailableDate(null);
 
     const params = new URLSearchParams({
       orgId: organizationId,
       date: selectedDate,
       durationMin: String(serviceDurationMin),
+      findNext: "1",
     });
 
     fetch(`/api/availability?${params.toString()}`, {
@@ -56,15 +62,20 @@ export function SlotPicker({
       .then(async (res) => {
         const body = (await res.json()) as {
           slots?: AvailableSlot[];
+          nextAvailableDate?: string | null;
           error?: string;
         };
         if (!res.ok) {
           throw new Error(body.error ?? "Kon tijdsloten niet ophalen.");
         }
-        return body.slots ?? [];
+        return {
+          slots: body.slots ?? [],
+          nextAvailableDate: body.nextAvailableDate ?? null,
+        };
       })
-      .then((fetchedSlots) => {
+      .then(({ slots: fetchedSlots, nextAvailableDate: nextDate }) => {
         setSlots(fetchedSlots);
+        setNextAvailableDate(nextDate);
         if (
           selectedSlotStartAt &&
           !fetchedSlots.some((s) => s.startAt === selectedSlotStartAt)
@@ -137,8 +148,24 @@ export function SlotPicker({
           {error}
         </div>
       ) : slots.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">
-          Geen vrije tijdsloten beschikbaar op deze datum. Kies een andere dag.
+        <div className="space-y-3 rounded-xl border border-dashed border-slate-300 bg-white px-4 py-6 text-center text-sm text-slate-500">
+          <p>
+            Geen vrije tijdsloten beschikbaar op deze datum. Kies een andere
+            dag.
+          </p>
+          {nextAvailableDate && (
+            <button
+              type="button"
+              onClick={() => {
+                onDateChange(nextAvailableDate);
+                onSelectSlot(null);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-slate-800"
+            >
+              Ga naar eerstvolgende beschikbare dag ({nextAvailableDate})
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4">

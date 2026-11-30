@@ -1,8 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
+import { isSlotWithinAvailabilityRules } from "@/lib/availability";
+import { sendBookingConfirmationEmail } from "@/lib/email";
 import { calculateQuotePrice } from "@/lib/pricing";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { createClient } from "@/lib/supabase/server";
+import { signBookingManageToken } from "@/lib/tokens";
 import { createBookingSchema } from "@/lib/validators/booking";
 
 export interface BookingConfirmation {
@@ -18,6 +23,7 @@ export interface BookingConfirmation {
   includeTravelFee: boolean;
   customerName: string;
   customerEmail: string;
+  manageUrl: string;
 }
 
 export interface CreateBookingActionState {
@@ -40,6 +46,17 @@ export async function createBookingAction(
   _prevState: CreateBookingActionState,
   formData: FormData,
 ): Promise<CreateBookingActionState> {
+  const headerStore = await headers();
+  const ip =
+    headerStore.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown";
+  const limit = checkRateLimit(`create-booking:${ip}`, 10, 60_000);
+  if (!limit.allowed) {
+    return {
+      error: `Te veel aanvragen achter elkaar. Probeer het over ${limit.retryAfterSec} seconden opnieuw.`,
+      confirmation: null,
+    };
+  }
+
   const organizationSlug = String(formData.get("organizationSlug") ?? "");
   const rawInput = {
     organizationId: String(formData.get("organizationId") ?? ""),
@@ -121,6 +138,22 @@ export async function createBookingAction(
 
   const service = serviceRes.data;
 
+  // Server-side controle dat het gekozen tijdslot binnen de openingstijden valt
+  const isWithinRules = await isSlotWithinAvailabilityRules(
+    organization.id,
+    startDate.toISOString(),
+    service.duration_min,
+  );
+
+  if (!isWithinRules) {
+    return {
+      error:
+        "Het gekozen tijdslot valt buiten de beschikbare werktijden of is niet meer vrij.",
+      fieldErrors: { startAt: "Kies een geldig beschikbaar tijdslot." },
+      confirmation: null,
+    };
+  }
+
   // Server-side richtprijsberekening op basis van database-tarief
   const quote = calculateQuotePrice({
     basePriceEur: Number(service.base_price_eur),
@@ -178,6 +211,25 @@ export async function createBookingAction(
   revalidatePath("/dashboard");
 
   const referenceCode = `WB-${bookingId.slice(0, 8).toUpperCase()}`;
+  const token = signBookingManageToken(bookingId);
+  const appUrl =
+    process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ??
+    "http://localhost:3000";
+  const manageUrl = `${appUrl}/b/${organization.slug}/manage?token=${encodeURIComponent(token)}`;
+
+  await sendBookingConfirmationEmail({
+    bookingId,
+    referenceCode,
+    organizationName: organization.name,
+    serviceName: service.name,
+    durationMin: service.duration_min,
+    startAt: startDate.toISOString(),
+    endAt: endDate.toISOString(),
+    estimatedPriceEur: quote.totalPriceEur,
+    customerName: data.customerName,
+    customerEmail: data.customerEmail,
+    manageUrl,
+  });
 
   return {
     error: null,
@@ -194,6 +246,7 @@ export async function createBookingAction(
       includeTravelFee: data.includeTravelFee,
       customerName: data.customerName,
       customerEmail: data.customerEmail,
+      manageUrl,
     },
   };
 }

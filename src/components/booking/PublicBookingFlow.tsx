@@ -136,7 +136,13 @@ export function PublicBookingFlow({
           </div>
         </div>
 
-        <div className="mt-6 flex justify-end">
+        <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+          <a
+            href={conf.manageUrl}
+            className="text-xs font-medium text-slate-600 underline hover:text-slate-900"
+          >
+            Afspraak bekijken of annuleren (tot 24u vooraf)
+          </a>
           <button
             type="button"
             onClick={() => window.location.reload()}
