@@ -15,6 +15,15 @@ export interface SendBookingConfirmationEmailParams {
   manageUrl: string;
 }
 
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function formatDutchDateTime(iso: string): string {
   return new Intl.DateTimeFormat("nl-NL", {
     timeZone: "Europe/Amsterdam",
@@ -52,13 +61,17 @@ export async function sendBookingConfirmationEmail(
     },
   ]);
 
+  const safeCustomerName = escapeHtml(params.customerName);
+  const safeOrgName = escapeHtml(params.organizationName);
+  const safeServiceName = escapeHtml(params.serviceName);
+
   const html = `
     <div style="font-family: system-ui, sans-serif; color: #0f172a; max-width: 560px; margin: 0 auto;">
       <h2 style="margin-bottom: 8px;">Aanvraag ontvangen (${params.referenceCode})</h2>
-      <p>Beste ${params.customerName},</p>
-      <p>Bedankt voor uw aanvraag bij <strong>${params.organizationName}</strong>. Hieronder vindt u het overzicht:</p>
+      <p>Beste ${safeCustomerName},</p>
+      <p>Bedankt voor uw aanvraag bij <strong>${safeOrgName}</strong>. Hieronder vindt u het overzicht:</p>
       <ul>
-        <li><strong>Dienst:</strong> ${params.serviceName} (${params.durationMin} min)</li>
+        <li><strong>Dienst:</strong> ${safeServiceName} (${params.durationMin} min)</li>
         <li><strong>Tijdslot:</strong> ${formatDutchDateTime(params.startAt)}</li>
         <li><strong>Geschatte richtprijs:</strong> ${formatEur(params.estimatedPriceEur)}</li>
       </ul>

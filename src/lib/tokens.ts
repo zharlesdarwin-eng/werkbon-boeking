@@ -4,13 +4,11 @@ const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function getTokenSecret(): string {
-  const secret =
-    process.env.BOOKING_TOKEN_SECRET ??
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const secret = process.env.BOOKING_TOKEN_SECRET;
 
-  if (!secret) {
+  if (!secret || secret.length < 16) {
     throw new Error(
-      "BOOKING_TOKEN_SECRET is niet geconfigureerd voor het signeren van tokens.",
+      "BOOKING_TOKEN_SECRET is niet (of te kort) geconfigureerd voor het signeren van tokens.",
     );
   }
 

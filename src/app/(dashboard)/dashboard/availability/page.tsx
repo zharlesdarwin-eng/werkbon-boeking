@@ -2,6 +2,21 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveTenantContext } from "@/lib/tenant";
 import { AvailabilityManager } from "@/components/dashboard/AvailabilityManager";
+import { CalendarConnectCard } from "@/components/dashboard/CalendarConnectCard";
+import {
+  DemoCalendarPreview,
+  type CalendarPreviewBooking,
+} from "@/components/dashboard/DemoCalendarPreview";
+import type { BookingStatus } from "@/types/database";
+
+interface BookingRow {
+  id: string;
+  customer_name: string;
+  start_at: string;
+  end_at: string;
+  status: BookingStatus;
+  services: { name: string } | null;
+}
 
 export default async function AvailabilityPage() {
   const context = await getActiveTenantContext();
@@ -17,18 +32,37 @@ export default async function AvailabilityPage() {
   const organization = context.activeMembership.organization;
   const supabase = await createClient();
 
-  const { data: rules, error } = await supabase
-    .from("availability_rules")
-    .select("*")
-    .eq("organization_id", organization.id)
-    .order("day_of_week", { ascending: true })
-    .order("start_time", { ascending: true });
+  const [rulesRes, bookingsRes] = await Promise.all([
+    supabase
+      .from("availability_rules")
+      .select("*")
+      .eq("organization_id", organization.id)
+      .order("day_of_week", { ascending: true })
+      .order("start_time", { ascending: true }),
+    supabase
+      .from("bookings")
+      .select("id, customer_name, start_at, end_at, status, services(name)")
+      .eq("organization_id", organization.id)
+      .neq("status", "geannuleerd")
+      .order("start_at", { ascending: true }),
+  ]);
 
-  if (error) {
+  if (rulesRes.error) {
     throw new Error(
-      `Beschikbaarheid kon niet worden geladen: ${error.message}`,
+      `Beschikbaarheid kon niet worden geladen: ${rulesRes.error.message}`,
     );
   }
+
+  const rules = rulesRes.data ?? [];
+  const rawBookings = (bookingsRes.data ?? []) as unknown as BookingRow[];
+  const previewBookings: CalendarPreviewBooking[] = rawBookings.map((b) => ({
+    id: b.id,
+    customer_name: b.customer_name,
+    service_name: b.services?.name ?? "Dienst",
+    start_at: b.start_at,
+    end_at: b.end_at,
+    status: b.status,
+  }));
 
   const appUrl =
     process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") ??
@@ -52,16 +86,11 @@ export default async function AvailabilityPage() {
         </div>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-        <p className="text-xs font-semibold text-slate-700 uppercase">
-          Agenda-abonnement (.ics feed voor Google Calendar / Apple Agenda)
-        </p>
-        <p className="mt-1 font-mono text-xs break-all text-slate-600">
-          {calendarFeedUrl}
-        </p>
-      </div>
+      <CalendarConnectCard calendarFeedUrl={calendarFeedUrl} />
 
-      <AvailabilityManager rules={rules ?? []} />
+      <DemoCalendarPreview rules={rules} bookings={previewBookings} />
+
+      <AvailabilityManager rules={rules} />
     </div>
   );
 }

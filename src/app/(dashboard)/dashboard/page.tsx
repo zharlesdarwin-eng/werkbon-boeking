@@ -1,16 +1,18 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
-  CalendarClock,
+  CalendarDays,
+  Euro,
   ExternalLink,
+  Inbox,
   MapPin,
   Shield,
-  Wrench,
 } from "lucide-react";
 import {
   BookingsTable,
   type DashboardBookingRow,
 } from "@/components/dashboard/BookingsTable";
+import { formatEur } from "@/lib/pricing";
 import { createClient } from "@/lib/supabase/server";
 import { getActiveTenantContext } from "@/lib/tenant";
 import type { Booking } from "@/types/database";
@@ -40,31 +42,19 @@ export default async function DashboardPage({
   const { organization, role } = context.activeMembership;
   const supabase = await createClient();
 
-  const [servicesRes, rulesRes, bookingsRes] = await Promise.all([
-    supabase
-      .from("services")
-      .select("id", { count: "exact", head: true })
-      .eq("organization_id", organization.id),
-    supabase
-      .from("availability_rules")
-      .select("id", { count: "exact", head: true })
-      .eq("organization_id", organization.id),
-    supabase
-      .from("bookings")
-      .select("*, services(name, duration_min)")
-      .eq("organization_id", organization.id)
-      .order("start_at", { ascending: false }),
-  ]);
+  const { data: bookingsData, error: bookingsError } = await supabase
+    .from("bookings")
+    .select("*, services(name, duration_min)")
+    .eq("organization_id", organization.id)
+    .order("start_at", { ascending: false });
 
-  if (bookingsRes.error) {
+  if (bookingsError) {
     throw new Error(
-      `Boekingen konden niet worden geladen: ${bookingsRes.error.message}`,
+      `Boekingen konden niet worden geladen: ${bookingsError.message}`,
     );
   }
 
-  const servicesCount = servicesRes.count ?? 0;
-  const rulesCount = rulesRes.count ?? 0;
-  const rawBookings = (bookingsRes.data ?? []) as unknown as BookingWithService[];
+  const rawBookings = (bookingsData ?? []) as unknown as BookingWithService[];
 
   const bookings: DashboardBookingRow[] = rawBookings.map((row) => ({
     ...row,
@@ -72,19 +62,29 @@ export default async function DashboardPage({
     service_duration_min: row.services?.duration_min ?? 0,
   }));
 
-  const openBookingsCount = bookings.filter(
-    (b) => b.status === "nieuw" || b.status === "bevestigd",
-  ).length;
+  const openRequestsCount = bookings.filter((b) => b.status === "nieuw").length;
+
+  const nowMs = Date.now();
+  const weekAheadMs = nowMs + 7 * 24 * 60 * 60 * 1000;
+  const appointmentsThisWeek = bookings.filter((b) => {
+    if (b.status === "geannuleerd") return false;
+    const startMs = new Date(b.start_at).getTime();
+    return startMs >= nowMs && startMs <= weekAheadMs;
+  }).length;
+
+  const confirmedRevenueEur = bookings
+    .filter((b) => b.status === "bevestigd" || b.status === "afgerond")
+    .reduce((sum, b) => sum + Number(b.estimated_price_eur), 0);
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-6 shadow-xs">
+      <div className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-6">
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900">
               {organization.name}
             </h1>
-            <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+            <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700">
               <Shield className="h-3 w-3" />
               {role === "owner" ? "Eigenaar" : "Medewerker"}
             </span>
@@ -106,7 +106,7 @@ export default async function DashboardPage({
           </span>
           <Link
             href={`/b/${organization.slug}`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-800 transition hover:bg-slate-100"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-800 transition hover:bg-slate-100"
           >
             /b/{organization.slug}
             <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
@@ -114,50 +114,52 @@ export default async function DashboardPage({
         </div>
       </div>
 
+      {/* KPI-Overzicht */}
       <div className="grid gap-4 sm:grid-cols-3">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-          <p className="text-sm font-medium text-slate-500">
-            Openstaande boekingen
-          </p>
-          <p className="mt-2 text-3xl font-bold text-slate-900">
-            {openBookingsCount}
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-slate-500 uppercase">
+              Openstaande aanvragen
+            </p>
+            <Inbox className="h-4 w-4 text-slate-400" />
+          </div>
+          <p className="tabular-nums mt-2 text-3xl font-bold text-slate-900">
+            {openRequestsCount}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {bookings.length} totaal geregistreerd
+            Wachten op bevestiging
           </p>
         </div>
 
-        <Link
-          href="/dashboard/services"
-          className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-slate-300"
-        >
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between">
-            <p className="text-sm font-medium text-slate-500">Diensten</p>
-            <Wrench className="h-4 w-4 text-slate-400" />
-          </div>
-          <p className="mt-2 text-3xl font-bold text-slate-900">
-            {servicesCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Beheer diensten &amp; richtprijzen →
-          </p>
-        </Link>
-
-        <Link
-          href="/dashboard/availability"
-          className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-slate-300"
-        >
-          <div className="flex items-center justify-between">
-            <p className="text-sm font-medium text-slate-500">
-              Beschikbaarheidsregels
+            <p className="text-xs font-medium text-slate-500 uppercase">
+              Afspraken deze week
             </p>
-            <CalendarClock className="h-4 w-4 text-slate-400" />
+            <CalendarDays className="h-4 w-4 text-slate-400" />
           </div>
-          <p className="mt-2 text-3xl font-bold text-slate-900">{rulesCount}</p>
-          <p className="mt-1 text-xs text-slate-500">
-            Beheer werkdagen &amp; tijden →
+          <p className="tabular-nums mt-2 text-3xl font-bold text-slate-900">
+            {appointmentsThisWeek}
           </p>
-        </Link>
+          <p className="mt-1 text-xs text-slate-500">
+            Komende 7 dagen ingepland
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium text-slate-500 uppercase">
+              Bevestigde omzet
+            </p>
+            <Euro className="h-4 w-4 text-slate-400" />
+          </div>
+          <p className="tabular-nums mt-2 text-3xl font-bold text-slate-900">
+            {formatEur(confirmedRevenueEur)}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Bevestigd &amp; afgerond totaal
+          </p>
+        </div>
       </div>
 
       <section className="space-y-4">
@@ -166,7 +168,8 @@ export default async function DashboardPage({
             Boekingen &amp; offerte-aanvragen
           </h2>
           <p className="text-sm text-slate-600">
-            Filter op status, werk de voortgang bij of exporteer naar CSV.
+            Klik op een regel om werkbon-details en notities in het zijpaneel te
+            bekijken.
           </p>
         </div>
 
